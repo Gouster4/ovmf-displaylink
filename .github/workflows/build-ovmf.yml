@@ -129,9 +129,7 @@ jobs:
 
           export WORKSPACE="$HOME/work"
           export EDK_TOOLS_PATH="$WORKSPACE/pve-edk2-firmware/edk2/BaseTools"
-          export PACKAGES_PATH="$WORKSPACE/pve-edk2-firmware/edk2:$WORKSPACE/pve-edk2-firmware/edk2/edk2-platforms"
-
-          ln -sfn "$WORKSPACE/edk2-platforms" "$WORKSPACE/pve-edk2-firmware/edk2/edk2-platforms"
+          export PACKAGES_PATH="$WORKSPACE/pve-edk2-firmware/edk2:$WORKSPACE/edk2-platforms"
 
           cd "$WORKSPACE/pve-edk2-firmware/edk2"
           make -C BaseTools
@@ -143,9 +141,9 @@ jobs:
             -p edk2-platforms/Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkPkg.dsc \
             -m edk2-platforms/Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkGop/DisplayLinkGop.inf
 
-          cp "$WORKSPACE/pve-edk2-firmware/edk2/Build/DisplayLinkPkg/RELEASE_GCC5/X64/DisplayLinkGop.efi" \
+          cp "$WORKSPACE/Build/DisplayLinkPkg/RELEASE_GCC5/X64/DisplayLinkGop.efi" \
             "$HOME/work/DisplayLinkGop.efi"
-
+            
       - name: Build OVMF .deb, extract standalone OVMF_CODE.fd, and repackage .deb
         run: |
           cd "$HOME/work/pve-edk2-firmware"
