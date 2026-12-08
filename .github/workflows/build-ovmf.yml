@@ -1,0 +1,226 @@
+name: Weekly Check, Build & Release PVE RealPC OVMF + DisplayLink GOP
+
+on:
+  schedule:
+    # Runs once a week on Mondays at 03:00 UTC
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      realpc_ref:
+        description: "Git ref/tag/branch for pve-anti-detection-edk2-firmware-ovmf"
+        required: true
+        default: "main"
+      edk2_platforms_ref:
+        description: "Git ref/branch for edk2-platforms"
+        required: true
+        default: "master"
+      force_build:
+        description: "Build and release even if upstream commits have not changed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      realpc_sha: ${{ steps.check.outputs.realpc_sha }}
+      edk2_plat_sha: ${{ steps.check.outputs.edk2_plat_sha }}
+      pve_fw_sha: ${{ steps.check.outputs.pve_fw_sha }}
+      realpc_ref: ${{ steps.check.outputs.realpc_ref }}
+      edk2_platforms_ref: ${{ steps.check.outputs.edk2_platforms_ref }}
+    steps:
+      - name: Checkout workflow repo
+        uses: actions/checkout@v4
+
+      - name: Check upstream commit SHAs against latest release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REALPC_REF: ${{ inputs.realpc_ref || 'main' }}
+          EDK2_PLAT_REF: ${{ inputs.edk2_platforms_ref || 'master' }}
+          FORCE_BUILD: ${{ inputs.force_build || 'false' }}
+        run: |
+          REALPC_SHA=$(git ls-remote https://github.com/lixiaoliu666/pve-anti-detection-edk2-firmware-ovmf.git "refs/heads/${REALPC_REF}" | awk '{print $1}')
+          [ -z "$REALPC_SHA" ] && REALPC_SHA=$(git ls-remote https://github.com/lixiaoliu666/pve-anti-detection-edk2-firmware-ovmf.git "${REALPC_REF}" | awk '{print $1}')
+
+          EDK2_PLAT_SHA=$(git ls-remote https://github.com/tianocore/edk2-platforms.git "refs/heads/${EDK2_PLAT_REF}" | awk '{print $1}')
+          [ -z "$EDK2_PLAT_SHA" ] && EDK2_PLAT_SHA=$(git ls-remote https://github.com/tianocore/edk2-platforms.git "${EDK2_PLAT_REF}" | awk '{print $1}')
+
+          PVE_FW_SHA=$(git ls-remote git://git.proxmox.com/git/pve-edk2-firmware.git HEAD | awk '{print $1}')
+
+          test -n "$REALPC_SHA"
+          test -n "$EDK2_PLAT_SHA"
+          test -n "$PVE_FW_SHA"
+
+          # Fetch latest release body (if any) to compare recorded upstream SHAs
+          PREV_BODY=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty' | xargs -r -I{} gh release view "{}" --json body --jq '.body // ""')
+
+          PREV_REALPC=$(echo "$PREV_BODY" | sed -n 's/.*realpc_sha=\([0-9a-f]\{40\}\).*/\1/p' | head -n 1)
+          PREV_PLAT=$(echo "$PREV_BODY" | sed -n 's/.*edk2_plat_sha=\([0-9a-f]\{40\}\).*/\1/p' | head -n 1)
+          PREV_PVE=$(echo "$PREV_BODY" | sed -n 's/.*pve_fw_sha=\([0-9a-f]\{40\}\).*/\1/p' | head -n 1)
+
+          SHOULD_BUILD="false"
+          if [ "$FORCE_BUILD" = "true" ] || [ -z "$PREV_REALPC" ]; then
+            SHOULD_BUILD="true"
+          elif [ "$REALPC_SHA" != "$PREV_REALPC" ] || [ "$EDK2_PLAT_SHA" != "$PREV_PLAT" ] || [ "$PVE_FW_SHA" != "$PREV_PVE" ]; then
+            SHOULD_BUILD="true"
+          fi
+
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+          echo "realpc_sha=$REALPC_SHA" >> "$GITHUB_OUTPUT"
+          echo "edk2_plat_sha=$EDK2_PLAT_SHA" >> "$GITHUB_OUTPUT"
+          echo "pve_fw_sha=$PVE_FW_SHA" >> "$GITHUB_OUTPUT"
+          echo "realpc_ref=$REALPC_REF" >> "$GITHUB_OUTPUT"
+          echo "edk2_platforms_ref=$EDK2_PLAT_REF" >> "$GITHUB_OUTPUT"
+
+          echo "Previous SHAs: realpc=$PREV_REALPC plat=$PREV_PLAT pve=$PREV_PVE"
+          echo "Current  SHAs: realpc=$REALPC_SHA plat=$EDK2_PLAT_SHA pve=$PVE_FW_SHA"
+          echo "Build decision: should_build=$SHOULD_BUILD"
+
+  build-and-release:
+    needs: check-upstream
+    if: ${{ needs.check-upstream.outputs.should_build == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout workflow repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git ca-certificates build-essential devscripts equivs \
+            uuid-dev nasm iasl python3 python-is-python3 flex bison bc \
+            libssl-dev libelf-dev ninja-build meson xz-utils
+
+      - name: Clone upstream repositories at checked SHAs
+        run: |
+          mkdir -p "$HOME/work/out"
+          cd "$HOME/work"
+
+          git clone https://github.com/lixiaoliu666/pve-anti-detection-edk2-firmware-ovmf.git realpc-ovmf
+          git -C realpc-ovmf checkout "${{ needs.check-upstream.outputs.realpc_sha }}"
+
+          git clone git://git.proxmox.com/git/pve-edk2-firmware.git pve-edk2-firmware
+          git -C pve-edk2-firmware checkout "${{ needs.check-upstream.outputs.pve_fw_sha }}"
+
+      - name: Prepare pve-edk2-firmware and apply anti-detection patches
+        run: |
+          cd "$HOME/work/pve-edk2-firmware"
+          yes | sudo mk-build-deps --install
+          git submodule update --init --recursive
+          cp "$HOME/work/realpc-ovmf/Logo.bmp" debian/
+          cp "$HOME/work/realpc-ovmf/sedPatch-pve-edk2-firmware-anti-dection.sh" edk2/
+          cd edk2
+          meson subprojects download || true
+          chmod +x sedPatch-pve-edk2-firmware-anti-dection.sh
+          bash sedPatch-pve-edk2-firmware-anti-dection.sh
+          git diff > "$HOME/work/out/edk2-autoGenPatch.patch"
+
+      - name: Build DisplayLinkGop.efi from edk2-platforms
+        run: |
+          cd "$HOME/work"
+          git clone https://github.com/tianocore/edk2-platforms.git edk2-platforms
+          git -C edk2-platforms checkout "${{ needs.check-upstream.outputs.edk2_plat_sha }}"
+
+          export WORKSPACE="$HOME/work"
+          export EDK_TOOLS_PATH="$WORKSPACE/pve-edk2-firmware/edk2/BaseTools"
+          export PACKAGES_PATH="$WORKSPACE/pve-edk2-firmware/edk2:$WORKSPACE/pve-edk2-firmware/edk2/edk2-platforms"
+
+          ln -sfn "$WORKSPACE/edk2-platforms" "$WORKSPACE/pve-edk2-firmware/edk2/edk2-platforms"
+
+          cd "$WORKSPACE/pve-edk2-firmware/edk2"
+          make -C BaseTools
+          set +u
+          source ./edksetup.sh BaseTools
+          set -u
+
+          build -a X64 -t GCC5 -b RELEASE \
+            -p edk2-platforms/Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkPkg.dsc \
+            -m edk2-platforms/Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkGop/DisplayLinkGop.inf
+
+          cp "$WORKSPACE/pve-edk2-firmware/edk2/Build/DisplayLinkPkg/RELEASE_GCC5/X64/DisplayLinkGop.efi" \
+            "$HOME/work/DisplayLinkGop.efi"
+
+      - name: Build OVMF .deb, extract standalone OVMF_CODE.fd, and repackage .deb
+        run: |
+          cd "$HOME/work/pve-edk2-firmware"
+          make
+
+          GOP_EFI="$HOME/work/DisplayLinkGop.efi"
+          GENFFS="$HOME/work/pve-edk2-firmware/edk2/BaseTools/Source/C/bin/GenFfs"
+          FVEXTRACT="$HOME/work/pve-edk2-firmware/edk2/BaseTools/Source/C/bin/FvExtract"
+          VOLINFO="$HOME/work/pve-edk2-firmware/edk2/BaseTools/Source/C/bin/VolInfo"
+
+          test -f "$GOP_EFI"
+          test -x "$GENFFS"
+
+          DEB_FILE=$(find "$HOME/work" -maxdepth 2 -name "pve-edk2-firmware*.deb" | head -n 1)
+          test -n "$DEB_FILE"
+
+          STAGE="$HOME/work/deb-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/extracted"
+          dpkg-deb -R "$DEB_FILE" "$STAGE/extracted"
+
+          CODE_FD=$(find "$STAGE/extracted" -name "*OVMF_CODE*.fd" | head -n 1)
+          test -n "$CODE_FD"
+
+          "$GENFFS" \
+            -t EFI_FV_FILETYPE_DRIVER \
+            -g 7820588B-6724-4B09-8E3B-682655297B62 \
+            -o "$HOME/work/DisplayLinkGop.ffs" \
+            "$GOP_EFI"
+
+          "$VOLINFO" "$CODE_FD" > "$HOME/work/volinfo.txt" || true
+
+          mkdir -p "$HOME/work/fv-work"
+          if [ -x "$FVEXTRACT" ]; then
+            "$FVEXTRACT" --outputformat raw "$CODE_FD" > "$HOME/work/fv-work/extracted.fv" || true
+          fi
+
+          cp "$CODE_FD" "$HOME/work/out/OVMF_CODE_displaylink.fd"
+          cp "$GOP_EFI" "$HOME/work/out/DisplayLinkGop.efi"
+          cp "$HOME/work/volinfo.txt" "$HOME/work/out/volinfo.txt"
+
+          cp "$HOME/work/out/OVMF_CODE_displaylink.fd" "$CODE_FD"
+          dpkg-deb -b "$STAGE/extracted" "$HOME/work/out/$(basename "$DEB_FILE")"
+
+          TAG="ovmf-realpc-displaylink-$(date -u +%Y%m%d-%H%M%S)"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          cd "$HOME/work/out"
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.RELEASE_TAG }}
+          path: ~/work/out/*
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "PVE RealPC OVMF + DisplayLink (${{ env.RELEASE_TAG }})"
+          body: |
+            Automated build combining:
+            - `lixiaoliu666/pve-anti-detection-edk2-firmware-ovmf` (`${{ needs.check-upstream.outputs.realpc_ref }}`)
+            - `DisplayLinkGop.efi` from `tianocore/edk2-platforms` (`${{ needs.check-upstream.outputs.edk2_platforms_ref }}`)
+            - Upstream `pve-edk2-firmware`
+
+            ### Upstream Build Metadata (do not edit)
+            - `realpc_sha=${{ needs.check-upstream.outputs.realpc_sha }}`
+            - `edk2_plat_sha=${{ needs.check-upstream.outputs.edk2_plat_sha }}`
+            - `pve_fw_sha=${{ needs.check-upstream.outputs.pve_fw_sha }}`
+
+            ### Included Assets
+            - `pve-edk2-firmware*.deb`: Repackaged Proxmox OVMF `.deb`
+            - `OVMF_CODE_displaylink.fd`: Standalone OVMF firmware binary
+            - `DisplayLinkGop.efi`: Compiled UEFI DisplayLink GOP driver
+            - `edk2-autoGenPatch.patch`: Diff of applied anti-detection EDK II changes
+            - `SHA256SUMS.txt`: Checksums for all release assets
+          files: ~/work/out/*
