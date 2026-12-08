@@ -138,12 +138,12 @@ jobs:
           set -u
 
           build -a X64 -t GCC5 -b RELEASE \
-            -p edk2-platforms/Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkPkg.dsc \
-            -m edk2-platforms/Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkGop/DisplayLinkGop.inf
+            -p Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkPkg.dsc \
+            -m Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkGop/DisplayLinkGop.inf
 
           cp "$WORKSPACE/Build/DisplayLinkPkg/RELEASE_GCC5/X64/DisplayLinkGop.efi" \
             "$HOME/work/DisplayLinkGop.efi"
-            
+
       - name: Build OVMF .deb, extract standalone OVMF_CODE.fd, and repackage .deb
         run: |
           cd "$HOME/work/pve-edk2-firmware"
