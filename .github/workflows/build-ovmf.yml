@@ -93,7 +93,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            git ca-certificates build-essential devscripts equivs \
+            git ca-certificates build-essential devscripts equivs lintian \
             uuid-dev nasm iasl python3 python-is-python3 flex bison bc \
             libssl-dev libelf-dev ninja-build meson xz-utils
 
