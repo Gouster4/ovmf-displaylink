@@ -137,11 +137,11 @@ jobs:
           source ./edksetup.sh BaseTools
           set -u
 
-          build -a X64 -t GCC5 -b RELEASE \
+          build -a X64 -t GCC -b RELEASE \
             -p Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkPkg.dsc \
             -m Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkGop/DisplayLinkGopDxe.inf
 
-          cp "$WORKSPACE/Build/DisplayLinkPkg/RELEASE_GCC5/X64/DisplayLinkGop.efi" \
+          cp "$WORKSPACE/Build/DisplayLinkPkg/RELEASE_GCC/X64/DisplayLinkGop.efi" \
             "$HOME/work/DisplayLinkGop.efi"
 
       - name: Build OVMF .deb, extract standalone OVMF_CODE.fd, and repackage .deb
