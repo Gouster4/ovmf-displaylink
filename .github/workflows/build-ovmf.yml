@@ -139,7 +139,7 @@ jobs:
 
           build -a X64 -t GCC5 -b RELEASE \
             -p Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkPkg.dsc \
-            -m Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkGop/DisplayLinkGop.inf
+            -m Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkGop/DisplayLinkGopDxe.inf
 
           cp "$WORKSPACE/Build/DisplayLinkPkg/RELEASE_GCC5/X64/DisplayLinkGop.efi" \
             "$HOME/work/DisplayLinkGop.efi"
