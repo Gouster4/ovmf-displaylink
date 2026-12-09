@@ -141,7 +141,7 @@ jobs:
             -p Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkPkg.dsc \
             -m Drivers/DisplayLink/DisplayLinkPkg/DisplayLinkGop/DisplayLinkGopDxe.inf
 
-          cp "$WORKSPACE/Build/DisplayLinkPkg/RELEASE_GCC/X64/DisplayLinkGop.efi" \
+          cp "$WORKSPACE/Build/DisplayLink/RELEASE_GCC/X64/DisplayLinkGop.efi" \
             "$HOME/work/DisplayLinkGop.efi"
 
       - name: Build OVMF .deb, extract standalone OVMF_CODE.fd, and repackage .deb
